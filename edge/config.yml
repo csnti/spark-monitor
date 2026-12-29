@@ -1,0 +1,24 @@
+# cloudflared ingress for the collector host - the always-on x86 LAN machine.
+#
+# Install as /etc/cloudflared/config.yml and run the packaged service:
+#
+#   sudo cloudflared service install <TUNNEL-TOKEN>
+#
+# Two hostnames keep two very different trust models apart:
+#   api.*    browsers (SSE + snapshot)   -> Access: Allow (SSO / one-time PIN)
+#   ingest.* cluster nodes (push, 1 Hz)  -> Access: Service Auth (service token)
+#
+# Both point at the same loopback service; the collector separates them by path
+# and enforces its own ingest token on top of Access.
+#
+# `service` must be loopback, never a LAN address: the only thing that should
+# reach the collector from outside this machine is cloudflared.
+tunnel: spark-monitor
+credentials-file: /etc/cloudflared/<TUNNEL-UUID>.json
+
+ingress:
+  - hostname: api.spark.example.com
+    service: http://127.0.0.1:8787
+  - hostname: ingest.spark.example.com
+    service: http://127.0.0.1:8787
+  - service: http_status:404

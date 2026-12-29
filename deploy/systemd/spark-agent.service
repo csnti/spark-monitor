@@ -1,0 +1,40 @@
+[Unit]
+Description=spark-monitor agent (push node telemetry)
+Documentation=file:///opt/spark-monitor/README.md
+After=network-online.target nvidia-persistenced.service
+Wants=network-online.target
+# nvidia-smi is useless before the driver is up.
+After=systemd-modules-load.service
+
+[Service]
+Type=simple
+User=spark
+Group=spark
+WorkingDirectory=/opt/spark-monitor
+EnvironmentFile=/etc/spark-monitor/agent.env
+ExecStart=/opt/spark-monitor/deploy/run-agent.sh
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+
+# No PrivateDevices: nvidia-smi talks to /dev/nvidiactl and /dev/nvidia*.
+# No SystemCallFilter: the NVIDIA driver ioctls are broad and version-specific.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

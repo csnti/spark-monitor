@@ -1,0 +1,45 @@
+[Unit]
+Description=spark-monitor collector (ingest + SSE)
+Documentation=file:///opt/spark-monitor/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spark
+Group=spark
+WorkingDirectory=/opt/spark-monitor
+EnvironmentFile=/etc/spark-monitor/collector.env
+ExecStart=/opt/spark-monitor/deploy/run-collector.sh
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+
+# The process needs: sockets, threads, /proc for nothing (it holds no cluster
+# state on disk), and its own code. Everything else is denied.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

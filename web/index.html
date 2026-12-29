@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Fallback CSP for local development. In production the CloudFront
+     response-headers policy is authoritative and should pin connect-src to
+     your exact API origin (see deploy/response-headers.json). -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+<title>Spark Cluster · Resource Monitor</title>
+<link rel="stylesheet" href="app.css">
+<script src="config.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2l8.5 5v10L12 22 3.5 17V7L12 2z" stroke="#76b900" stroke-width="1.4"/>
+      <path d="M8 14l4-7 4 7" stroke="#76b900" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>Spark Cluster</h1>
+      <div class="sub">Resource monitor · 1 Hz</div>
+    </div>
+  </div>
+  <div class="totals">
+    <div class="total"><b id="t-nodes">–</b><span>Nodes live</span></div>
+    <div class="total"><b id="t-gpu">–</b><span>GPU avg</span></div>
+    <div class="total"><b id="t-ram">–</b><span>RAM total</span></div>
+    <div class="total"><b id="t-power">–</b><span>Power</span></div>
+  </div>
+  <div class="status" id="status" aria-live="polite"><i></i><span>connecting</span></div>
+</header>
+
+<main id="grid">
+  <div class="empty" id="empty">Waiting for telemetry…</div>
+</main>
+
+<footer>
+  <span id="foot-note">push agents → collector → SSE</span>
+  <noscript>JavaScript is required for the live view.</noscript>
+</footer>
+</body>
+</html>

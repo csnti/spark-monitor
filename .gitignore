@@ -1,0 +1,12 @@
+# Secrets never belong in the repo: these are the files that hold them.
+agent.env
+collector.env
+*.pem
+*.key
+*.p12
+*service-account*.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
