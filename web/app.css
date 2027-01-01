@@ -54,7 +54,10 @@ h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 
    size. */
 main {
   display: grid; gap: 18px; align-items: stretch;
-  grid-template-columns: repeat(var(--cols, 3), minmax(300px, 1fr));
+  /* One column per node, capped so a one- or two-node cluster does not get a
+     full-width panel with a stretched chart. */
+  grid-template-columns: repeat(var(--cols, 3), minmax(300px, 620px));
+  justify-content: start;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding-bottom: 8px;
@@ -116,7 +119,13 @@ main::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
   display: block; font-size: 44px; line-height: 1;
   color: var(--gpu); font-variant-numeric: tabular-nums;
 }
-canvas.spark { flex: 1; width: 100%; min-width: 0; display: block; }
+canvas.spark {
+  /* Explicit height: without it the intrinsic ratio of the width/height
+     attributes (300x112) drives layout, so a wide column inflates the chart
+     and with it the whole card. */
+  width: 100%; height: 112px; min-width: 0; display: block;
+}
+canvas.spark.sm { height: 44px; }
 
 .kv {
   display: flex; gap: 16px; flex-wrap: wrap; margin-top: 9px;
