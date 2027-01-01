@@ -261,11 +261,19 @@ def parse_sample(payload):
     if isinstance(disk, dict):
         total = _num(disk.get("total_bytes"), 1, 1e18, "disk.total_bytes")
         free = _num(disk.get("free_bytes"), 0, total, "disk.free_bytes")
-        sample["disk"] = {
-            "total_bytes": total,
-            "free_bytes": free,
-            "used_pct": _pct(total - free, total),
-        }
+        used = total - free
+        item = {"total_bytes": total, "free_bytes": free}
+        avail = disk.get("avail_bytes")
+        if avail is not None:
+            # Newer agents: `free` is df's free (including root-reserved blocks)
+            # and `avail` is what an unprivileged process can still write.
+            avail = _num(avail, 0, total, "disk.avail_bytes")
+            item["avail_bytes"] = avail
+            item["used_pct"] = _pct(used, used + avail)   # df's Use%
+        else:
+            # Older agents sent only the unprivileged free figure.
+            item["used_pct"] = _pct(used, total)
+        sample["disk"] = item
 
     net = payload.get("net")
     if isinstance(net, list):
@@ -542,7 +550,12 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             return self._json(400, {"error": "invalid json"})
 
-        status, body = self.server.store.ingest(payload)
+        try:
+            status, body = self.server.store.ingest(payload)
+        except ValueError as exc:
+            # Validation failures are the client's fault: answer 400 instead of
+            # letting the exception close the connection with no response.
+            return self._json(400, {"error": str(exc)[:80]})
         return self._json(status, body)
 
     def _stream(self):

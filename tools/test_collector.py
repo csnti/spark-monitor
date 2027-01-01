@@ -203,5 +203,58 @@ class TestAggregates(unittest.TestCase):
         self.assertEqual(cluster["gpu_util_avg"], 80.0)
 
 
+class TestDisk(unittest.TestCase):
+    """Disk figures must agree with `df`, which is what people compare against.
+
+    ext4 reserves 5% of the filesystem for root: f_bfree counts it, f_bavail
+    does not. The old agent sent f_bavail, so `total - free` swallowed the
+    reserve (0.93 TB used where df says 0.74 TB).
+    """
+
+    TOTAL = 4031871553536
+    USED = 815218212864
+    AVAIL = 3011812487168
+
+    def payload(self, free, avail=None):
+        body = sample("host-a")
+        body["disk"] = {"total_bytes": self.TOTAL, "free_bytes": free}
+        if avail is not None:
+            body["disk"]["avail_bytes"] = avail
+        return body
+
+    def disk(self, payload):
+        store = app.Store(naming=app.Naming())
+        self.assertEqual(store.ingest(payload)[0], 200)
+        return store.snapshot()["nodes"][0]["disk"]
+
+    def test_used_matches_df_used(self):
+        item = self.disk(self.payload(self.TOTAL - self.USED, self.AVAIL))
+        self.assertEqual(item["total_bytes"], self.TOTAL)
+        self.assertEqual(item["free_bytes"], self.TOTAL - self.USED)
+        self.assertEqual(item["total_bytes"] - item["free_bytes"], self.USED)
+
+    def test_used_pct_matches_df_use_percent(self):
+        item = self.disk(self.payload(self.TOTAL - self.USED, self.AVAIL))
+        df_pct = 100.0 * self.USED / (self.USED + self.AVAIL)
+        self.assertAlmostEqual(item["used_pct"], df_pct, 1)   # 21.3%, not 25.3%
+        self.assertAlmostEqual(item["used_pct"], 21.3, 1)
+
+    def test_old_agent_without_avail_falls_back_to_total(self):
+        total = self.TOTAL
+        avail = int(total * 0.75)          # what the old agent sent as free
+        item = self.disk(self.payload(avail))
+        self.assertAlmostEqual(item["used_pct"], 25.0, 1)
+        self.assertNotIn("avail_bytes", item)
+
+    def test_avail_cannot_exceed_total(self):
+        payload = self.payload(self.TOTAL - self.USED, self.TOTAL + 1)
+        with self.assertRaises(ValueError):
+            app.parse_sample(payload)
+
+    def test_full_disk_reads_as_full_and_never_over_100(self):
+        item = self.disk(self.payload(0, 0))
+        self.assertEqual(item["used_pct"], 100.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

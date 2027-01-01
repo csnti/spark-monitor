@@ -91,15 +91,23 @@ def read_mem():
 
 
 def read_disk(path="/"):
+    """Disk usage with df's semantics, not statvfs' defaults.
+
+    ``f_bavail`` excludes the blocks ext4 reserves for root (5% by default), so
+    ``total - f_bavail`` overstates usage by that reserve: on this machine it
+    reads 0.93 TB used / 25% where ``df`` says 0.74 TB / 22%. Send ``f_bfree``
+    as ``free`` to match df, and keep the unprivileged figure as ``avail``.
+    """
     try:
         st = os.statvfs(path)
     except OSError:
         return None
     total = st.f_frsize * st.f_blocks
-    free = st.f_frsize * st.f_bavail
     if total <= 0:
         return None
-    return {"total_bytes": total, "free_bytes": free}
+    return {"total_bytes": total,
+            "free_bytes": st.f_frsize * st.f_bfree,
+            "avail_bytes": st.f_frsize * st.f_bavail}
 
 
 GPU_QUERY = ("utilization.gpu,utilization.memory,temperature.gpu,"

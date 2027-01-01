@@ -304,6 +304,9 @@
     if (node.disk) {
       refs.diskVal.textContent = fmtTB(node.disk.total_bytes - node.disk.free_bytes) +
         " / " + fmtTB(node.disk.total_bytes) + " · " + fmtPct(node.disk.used_pct);
+      refs.diskVal.title = node.disk.avail_bytes === undefined
+        ? ""
+        : fmtTB(node.disk.avail_bytes) + " writable by this user";
       refs.diskBar.style.width = Math.max(1, node.disk.used_pct) + "%";
     }
 

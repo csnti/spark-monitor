@@ -350,6 +350,11 @@ allowlist or `SPARK_INGEST_TOKEN` does not match the agents.
   summed in the header. A 128 GB GB10 configuration reports ~121.7 GB usable,
   since some of the unified pool is reserved. Switch `gib()` in `web/app.js` to
   `/ 1e6` if you prefer decimal GB (`free -H` style).
+- **Disk figures follow `df`.** `used` is total minus free, where free includes
+  the 5 % ext4 reserves for root, and the percentage is
+  `used / (used + available)` — so the panel and `df` agree instead of the
+  reserve showing up as ~200 GB of phantom usage. The section tooltip shows the
+  space actually writable by the agent's user.
 - **Stale nodes** stay on the dashboard with an amber border after 4 missed
   samples, mirroring Sync's "Telemetry Unavailable" behaviour. History gaps are
   never interpolated.
