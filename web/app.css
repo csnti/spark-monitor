@@ -48,12 +48,13 @@ h1 { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin: 
 .status.err i { background: var(--bad); }
 @keyframes pulse { 50% { opacity: .35; } }
 
-/* One panel per node, always three across. The columns never collapse: below
-   ~936px of available width the row scrolls horizontally instead of stacking,
-   so every node stays visible at any window size. */
+/* One panel per node, one column per panel (the count is set by app.js as
+   --cols). The columns never collapse: below ~300px per panel the row scrolls
+   horizontally instead of stacking, so every node stays visible at any window
+   size. */
 main {
   display: grid; gap: 18px; align-items: stretch;
-  grid-template-columns: repeat(3, minmax(300px, 1fr));
+  grid-template-columns: repeat(var(--cols, 3), minmax(300px, 1fr));
   overflow-x: auto;
   overscroll-behavior-x: contain;
   padding-bottom: 8px;

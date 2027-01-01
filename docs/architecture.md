@@ -39,7 +39,7 @@ behind CloudFront.
                                                  │ SSE over TLS
                                      ┌───────────▼───────────────┐     ┌──────────────────┐
                                      │ browser: app.js           │◄────│ S3 + CloudFront  │
-                                     │ EventSource, 3 panels     │     │ app.spark...     │
+                                     │ EventSource, 1 panel/node  │     │ app.spark...     │
                                      └───────────────────────────┘     │ private + OAC    │
                                                                        └──────────────────┘
 ```
@@ -49,11 +49,11 @@ behind CloudFront.
 | # | Component | Runs on | Job | Listens on | Connects out to |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `agent/spark_push.py` | each cluster node | sample CPU, memory, disk, per-link network, GPU once a second and POST it | nothing | collector, over the LAN |
-| 2 | `collector/app.py` | x86 Linux host | validate, alias, buffer, fan out | `:8787` on LAN + loopback | nothing |
+| 2 | `collector/app.py` | x86 Linux host | validate, rename to a pseudonym, buffer, fan out | `:8787` on LAN + loopback | nothing |
 | 3 | `cloudflared` | same x86 host | hold outbound tunnel to Cloudflare | nothing | Cloudflare edge, 443 |
 | 4 | Cloudflare Access | Cloudflare edge | authenticate the browser, gate ingest | 443 | collector via tunnel |
 | 5 | S3 + CloudFront + OAC | AWS | serve `index.html`, `app.js`, `app.css`, `config.js` | 443 | — |
-| 6 | browser | your laptop | open one SSE stream, render three panels | — | API via Cloudflare, assets via CloudFront |
+| 6 | browser | your laptop | open one SSE stream, render one panel per node | — | API via Cloudflare, assets via CloudFront |
 
 ## API surface
 
@@ -73,8 +73,10 @@ LAN port it is readable without a token; it exposes nothing but an uptime.
    `/sys/class/net/*`, `/sys/class/thermal/*` and one persistent `nvidia-smi`.
 2. It POSTs one JSON object to `http://<collector>:8787/api/ingest`.
 3. The collector checks the token, the node allowlist, the per-node rate limit
-   and the sequence number, then replaces the real hostname with its alias and
-   drops `boot_id`/`session`.
+   and the sequence number, then replaces the real hostname with its published
+   pseudonym (`spark-a`, `spark-b`, …) and drops `boot_id`/`session`. The
+   real-name → pseudonym map is the collector's only file on disk; telemetry
+   itself stays in RAM.
 4. The sample lands in that node's ring buffer (300 samples, in RAM only).
 5. Every second the collector fans the merged snapshot out to every open SSE
    stream; each browser renders it.
@@ -87,6 +89,7 @@ LAN port it is readable without a token; it exposes nothing but an uptime.
 | browser → Cloudflare → collector | SSE | Cloudflare Access (SSO / one-time PIN), CORS allowlist |
 | cloudflared → Cloudflare | one outbound TLS/QUIC connection | tunnel token, no inbound port, no DNS A record |
 | browser → CloudFront → S3 | static files | OAC, private bucket, public access block |
+| collector → browser | metrics under pseudonyms (`spark-a`, …) | real hostnames and `boot_id`/`session` never published |
 | collector → cluster | nothing | no SSH keys, no cluster credentials |
 
 ## Deployment status

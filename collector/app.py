@@ -67,6 +67,128 @@ def load_aliases(pairs=(), path=None):
     return aliases
 
 
+def pseudonym_suffix(index):
+    """0 -> 'a', 25 -> 'z', 26 -> 'aa' (bijective base 26, never collides)."""
+    out = ""
+    index += 1
+    while index:
+        index, rem = divmod(index - 1, 26)
+        out = chr(ord("a") + rem) + out
+    return out
+
+
+class Naming:
+    """Turn real node names into publishable pseudonyms: spark-a, spark-b, ...
+
+    On a DGX Spark the hostname is derived from a hardware address, so it is
+    identifying: it can pin a panel to a physical machine and survives across
+    reboots. A dashboard that is shared publicly (screenshot, demo, stream) must
+    therefore never carry one. This class is the only place a real name is
+    translated, and the translation is one-way.
+
+    Explicit `REAL=SHOWN` pins win. Every other node is assigned the lowest free
+    pseudonym in first-seen order and the mapping is written to `state_path`, so
+    a restart resumes the same letters instead of renumbering the cluster. With
+    `obfuscate=False` the real name is published unchanged, which is only safe
+    on a dashboard nobody outside the LAN can see.
+    """
+
+    def __init__(self, aliases=None, obfuscate=True, state_path=None,
+                 prefix="spark-"):
+        self.prefix = prefix
+        self.obfuscate = obfuscate
+        self.state_path = state_path
+        self._lock = threading.Lock()
+        self._explicit = dict(aliases or {})
+        self._shown: dict[str, str] = {}          # real -> published
+        self._taken = set(self._explicit.values())
+        self._warned = False
+        self._load()
+
+    # ---- persistence ---------------------------------------------------
+    def _warn(self, message):
+        if not self._warned:
+            self._warned = True
+            print(f"naming: {message}", file=sys.stderr, flush=True)
+
+    def _load(self):
+        if not self.state_path:
+            return
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as exc:
+            self._warn(f"ignoring unreadable {self.state_path}: {exc}")
+            return
+        mapping = data.get("nodes") if isinstance(data, dict) else None
+        if not isinstance(mapping, dict):
+            self._warn(f"{self.state_path} has no 'nodes' object; starting fresh")
+            return
+        for real, shown in mapping.items():
+            if (isinstance(real, str) and isinstance(shown, str)
+                    and NODE_RE.fullmatch(real) and NODE_RE.fullmatch(shown)
+                    and shown not in self._taken):
+                self._shown[real] = shown
+                self._taken.add(shown)
+
+    def _save(self):
+        if not self.state_path:
+            return
+        tmp = self.state_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"nodes": dict(sorted(self._shown.items()))},
+                          fh, indent=2, sort_keys=True)
+                fh.write("\n")
+            os.replace(tmp, self.state_path)
+        except OSError as exc:
+            self._warn(f"cannot persist {self.state_path}: {exc}")
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    # ---- translation ---------------------------------------------------
+    def _free_label(self):
+        index = 0
+        while True:
+            candidate = self.prefix + pseudonym_suffix(index)
+            # Never hand out a name that is (or could become) a real hostname.
+            if (candidate not in self._taken
+                    and candidate not in self._shown
+                    and candidate not in self._explicit):
+                return candidate
+            index += 1
+
+    def publish(self, real):
+        """Published name for a real node name; stable for the process."""
+        with self._lock:
+            shown = self._explicit.get(real) or self._shown.get(real)
+            if shown is not None:
+                return shown
+            if not self.obfuscate:
+                self._shown[real] = real
+                return real
+            shown = self._free_label()
+            self._shown[real] = shown
+            self._taken.add(shown)
+            self._save()
+            return shown
+
+    def label(self, real):
+        """Sort key that groups panels in pseudonym order."""
+        return self.publish(real)
+
+    def summary(self):
+        if not self.obfuscate:
+            return "REAL NAMES (not safe to share)"
+        where = self.state_path or "memory only"
+        return (f"pseudonyms {self.prefix}a… ({len(self._explicit)} pinned, "
+                f"state {where})")
+
+
 def _num(value, lo, hi, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number")
@@ -185,7 +307,7 @@ class NodeState:
 
 class Store:
     def __init__(self, history=300, stale_after=4.0, min_interval=0.15,
-                 allowed=None, forget_after=3600.0, aliases=None):
+                 allowed=None, forget_after=3600.0, naming=None):
         self._lock = threading.Lock()
         self._nodes: dict[str, NodeState] = {}
         self._subs: set[queue.Queue] = set()
@@ -195,7 +317,9 @@ class Store:
         self.min_interval = min_interval
         self.forget_after = forget_after
         self.allowed = set(allowed or ())
-        self.aliases = dict(aliases or {})
+        # Secure default: a Store that is handed no namer still never
+        # publishes a real hostname.
+        self.naming = naming or Naming()
 
     # ---- lifecycle ----------------------------------------------------
     def stop(self):
@@ -252,9 +376,9 @@ class Store:
             st.session_key = key
             st.last_seq = sample["seq"]
             st.last_rx = now
-            # Only the published name leaves this process; boot_id and session
-            # exist solely for replay detection above.
-            sample["node"] = self.aliases.get(node, node)
+            # Only the published pseudonym leaves this process; boot_id and
+            # session exist solely for replay detection above.
+            sample["node"] = self.naming.publish(node)
             sample.pop("boot_id", None)
             sample.pop("session", None)
             st.samples.append(sample)
@@ -266,7 +390,11 @@ class Store:
         now = now if now is not None else time.time()
         out = []
         with self._lock:
-            for name, st in sorted(self._nodes.items()):
+            # Publish order, not ingest order: the browser's panels must not
+            # reshuffle when a node reboots or the real names sort differently.
+            ordered = sorted(self._nodes.items(),
+                             key=lambda kv: self.naming.label(kv[0]))
+            for _real, st in ordered:
                 if not st.samples:
                     continue
                 item = dict(st.samples[-1])
@@ -286,7 +414,10 @@ class Store:
 
         live = [n for n in out if not n["stale"]]
         gpus = [n["gpu"]["util"] for n in live if "gpu" in n]
-        watts = [n["gpu"]["power_w"] for n in live if "gpu" in n]
+        # power_w / mem are optional per sample: an agent that reports no GPU
+        # power (or none at all) must not take the fan-out thread down.
+        watts = [n["gpu"]["power_w"] for n in live
+                 if n.get("gpu", {}).get("power_w") is not None]
         mem_total = sum(n["mem"]["total_kib"] for n in live if "mem" in n)
         mem_used = sum(n["mem"]["total_kib"] - n["mem"]["avail_kib"]
                        for n in live if "mem" in n)
@@ -493,18 +624,30 @@ def main(argv=None):
     ap.add_argument("--node", action="append", default=[],
                     help="node allowlist (repeatable, real names)")
     ap.add_argument("--alias", action="append", default=[], metavar="REAL=SHOWN",
-                    help="publish a node under another name (repeatable)")
+                    help="pin a node to a specific published name (repeatable)")
     ap.add_argument("--alias-file", default=None,
                     help="file of REAL=SHOWN lines, # comments allowed")
+    ap.add_argument("--alias-state", default=None,
+                    help="JSON file remembering auto-assigned pseudonyms")
+    ap.add_argument("--pseudonym-prefix", default="spark-",
+                    help="prefix for auto-assigned names (default spark-)")
+    ap.add_argument("--no-obfuscate", action="store_true",
+                    help="publish real hostnames; only for a private dashboard")
     ap.add_argument("--stale-after", type=float, default=4.0)
     ap.add_argument("--forget-after", type=float, default=3600.0,
                     help="drop a node that has not reported for this many seconds")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
 
+    if not NODE_RE.fullmatch(args.pseudonym_prefix + "a"):
+        raise SystemExit(f"bad pseudonym prefix {args.pseudonym_prefix!r}")
+
     aliases = load_aliases(args.alias, args.alias_file)
+    naming = Naming(aliases=aliases, obfuscate=not args.no_obfuscate,
+                    state_path=args.alias_state,
+                    prefix=args.pseudonym_prefix)
     store = Store(stale_after=args.stale_after, allowed=args.node,
-                  forget_after=args.forget_after, aliases=aliases)
+                  forget_after=args.forget_after, naming=naming)
 
     httpd = Server((args.host, args.port), Handler)
     httpd.store = store
@@ -525,7 +668,7 @@ def main(argv=None):
 
     print(f"spark-monitor listening on {args.host}:{args.port}"
           f" (ingest auth: {'on' if args.ingest_token else 'OFF'}"
-          f", aliased nodes: {len(aliases)})", flush=True)
+          f", naming: {naming.summary()})", flush=True)
     try:
         httpd.serve_forever(poll_interval=0.5)
     finally:

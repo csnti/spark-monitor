@@ -86,7 +86,7 @@ label(CX + 18, CY + 52,
       "192.168.1.x  (LAN for agents)   ·   127.0.0.1:8787 (tunnel)", 11.5)
 
 rows = [
-    ("POST /api/ingest", "token  ·  node allowlist  ·  replay check  ·  alias"),
+    ("POST /api/ingest", "token  ·  allowlist  ·  replay check  ·  pseudonym"),
     ("ring buffer", "300 samples per node, RAM only, no database"),
     ("GET /api/stream", "Server-Sent Events, one frame per second"),
     ("GET /api/snapshot", "the same payload as one JSON document"),
@@ -154,7 +154,7 @@ label(64, 798, "Agents push to the collector over the LAN; the browser pulls "
                "assets from CloudFront and a single SSE stream through "
                "Cloudflare Access.", 12.5, "#92400e")
 label(64, 826, "The browser only ever sees spark-a / spark-b / spark-c. "
-               "Real hostnames stay on the collector, which publishes aliases.",
+               "Real hostnames stay on the collector, which publishes pseudonyms.",
       12.5, "#92400e")
 
 add("</svg>")

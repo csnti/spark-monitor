@@ -17,14 +17,20 @@
   var lastTs = 0;
   var MAX_POINTS = 120;
 
-  // Fixed panel order, so each machine keeps its column across reloads and the
-  // same row can be read across panels. The Nth entry is the Nth panel.
-  //
-  // These are the collector's published aliases, not the real hostnames: this
-  // file is served publicly from CloudFront, so no real node name may appear
-  // here. If the collector runs without SPARK_ALIASES, panels fall back to
-  // alphabetical order.
-  var NODE_ORDER = ["spark-a", "spark-b", "spark-c"];
+  // One panel per node, ordered by the collector's published pseudonym:
+  // spark-a, spark-b, … spark-z, spark-aa. This file is served publicly from
+  // CloudFront, so no real node name may appear here — the browser only ever
+  // receives pseudonyms. Names outside that pattern sort last, alphabetically,
+  // so a hand-pinned label cannot push the cluster out of order.
+  function pseudonymRank(name) {
+    var m = /^spark-([a-z]+)$/.exec(String(name));
+    if (!m) return 0;
+    var n = 0;
+    for (var i = 0; i < m[1].length; i++) {
+      n = n * 26 + (m[1].charCodeAt(i) - 96);
+    }
+    return n;
+  }
 
   var COLOR = { gpu: "#76b900", cpu: "#45b1e8", mem: "#b98bff" };
 
@@ -313,8 +319,9 @@
 
   function orderNodes(nodes) {
     var rank = function (node) {
-      var i = NODE_ORDER.indexOf(nodeId(node));
-      return i === -1 ? NODE_ORDER.length : i;
+      var r = pseudonymRank(nodeId(node));
+      // Unranked names (pinned or legacy) sort after every pseudonym.
+      return r === 0 ? 1e9 : r;
     };
     return nodes.slice().sort(function (a, b) {
       var diff = rank(a) - rank(b);
@@ -341,9 +348,13 @@
     var nodes = orderNodes(snap.nodes || []);
     if (!nodes.length) {
       empty.hidden = false;
+      grid.style.removeProperty("--cols");
       return;
     }
     empty.hidden = true;
+    // One column per node, so every machine gets its own panel and the row
+    // scrolls sideways rather than stacking when the window is narrow.
+    grid.style.setProperty("--cols", String(nodes.length));
 
     var seen = new Set();
     nodes.forEach(function (node) {
@@ -369,7 +380,7 @@
       }
     });
 
-    // Keep the DOM in the same order as NODE_ORDER, including when a node
+    // Keep the DOM in the same order as the sorted list, including when a node
     // appears late or the order list changes.
     var want = nodes.map(nodeId);
     var have = Array.prototype.map.call(

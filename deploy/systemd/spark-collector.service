@@ -14,9 +14,14 @@ ExecStart=/opt/spark-monitor/deploy/run-collector.sh
 Restart=always
 RestartSec=2
 TimeoutStopSec=5
+# Holds the real-name -> pseudonym map, so labels survive a restart. systemd
+# creates /var/lib/spark-monitor owned by the service user, and it stays
+# writable under ProtectSystem=strict.
+StateDirectory=spark-monitor
 
-# The process needs: sockets, threads, /proc for nothing (it holds no cluster
-# state on disk), and its own code. Everything else is denied.
+# The process needs: sockets, threads, its own code, and one writable directory
+# for the pseudonym map (StateDirectory below). Telemetry itself is never
+# written to disk. Everything else is denied.
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes

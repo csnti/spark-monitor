@@ -23,13 +23,28 @@ if [[ -n "${SPARK_NODES:-}" ]]; then
   done
 fi
 
-# Publish nodes under pseudonyms: "real-name=shown-name", space separated.
+# Pin nodes to chosen pseudonyms: "real-name=shown-name", space separated.
+# Optional: any node without a pin is assigned spark-a, spark-b, ... itself.
 if [[ -n "${SPARK_ALIASES:-}" ]]; then
   for pair in $SPARK_ALIASES; do
     args+=(--alias "$pair")
   done
 elif [[ -n "${SPARK_ALIAS_FILE:-}" ]]; then
   args+=(--alias-file "$SPARK_ALIAS_FILE")
+fi
+
+# Remember auto-assigned labels so a restart does not renumber the cluster.
+if [[ -n "${SPARK_ALIAS_STATE:-}" ]]; then
+  args+=(--alias-state "$SPARK_ALIAS_STATE")
+fi
+
+if [[ -n "${SPARK_PSEUDONYM_PREFIX:-}" ]]; then
+  args+=(--pseudonym-prefix "$SPARK_PSEUDONYM_PREFIX")
+fi
+
+# Only for a private dashboard: publish real hostnames instead of pseudonyms.
+if [[ -n "${SPARK_NO_OBFUSCATE:-}" ]]; then
+  args+=(--no-obfuscate)
 fi
 
 if [[ -n "${SPARK_STALE_AFTER:-}" ]]; then

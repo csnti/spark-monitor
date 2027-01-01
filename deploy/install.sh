@@ -62,9 +62,16 @@ SPARK_INGEST_TOKEN=$(new_token)
 SPARK_CORS_ORIGIN=https://app.spark.example.com
 # Only these node names may ingest. Space separated, real hostnames.
 SPARK_NODES="node-1 node-2 node-3"
-# Names the browser is allowed to see. Real hostnames are derived from hardware
-# addresses on these machines, so publish pseudonyms instead. Space separated.
-SPARK_ALIASES="node-1=spark-a node-2=spark-b node-3=spark-c"
+# Published labels are pseudonyms: every node is renamed spark-a, spark-b, ...
+# in the order it first reports, so no real hostname ever reaches the browser,
+# the JSON API or a screenshot. The mapping is kept in this file so a restart
+# does not renumber the cluster. Pin a specific label with SPARK_ALIASES if you
+# want the letters tied to physical machines, e.g.
+#   SPARK_ALIASES="node-1=spark-a node-2=spark-b node-3=spark-c"
+SPARK_ALIAS_STATE=/var/lib/spark-monitor/aliases.json
+#SPARK_PSEUDONYM_PREFIX=spark-
+# Uncomment only for a dashboard nobody outside the LAN can see.
+#SPARK_NO_OBFUSCATE=1
 EOF
     echo "wrote $ENVF (token generated)"
   else

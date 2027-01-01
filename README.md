@@ -96,8 +96,11 @@ Hardening already applied in code:
 - strict schema validation on ingest; unknown fields dropped, no strings
   interpreted as paths or commands, 32 KB cap, per-node rate limit, node
   allowlist, monotonic `seq` + `boot_id` replay rejection;
-- bounded in-memory ring buffer (300 samples/node, 32 nodes max), **nothing on
-  disk** — restart loses history by design;
+- bounded in-memory ring buffer (300 samples/node, 32 nodes max), **no telemetry
+  on disk** — restart loses history by design; the only file written is the
+  real-name → pseudonym map, which carries neither metrics nor secrets;
+- published names are pseudonyms assigned by the collector, so a real hostname
+  cannot reach the browser or a screenshot;
 - staleness derived from *receipt* time, so node clock skew cannot fake liveness;
 - stdlib-only Python on both ends: no pip dependencies, no supply chain.
 
@@ -114,12 +117,59 @@ Hardening already applied in code:
 | SoC temperature | hottest ACPI thermal zone | labelled `soc` |
 | Per-link throughput, state, speed | `/proc/net/dev`, `/sys/class/net` | 4× 200 Gb ConnectX-7 plus Wi-Fi |
 
+## Node names and panels
+
+Every node gets its own panel, ordered by its published label: `spark-a`,
+`spark-b`, … `spark-z`, `spark-aa`. The layout uses one column per panel and
+scrolls sideways rather than stacking, so the whole cluster stays on one row at
+any window size.
+
+Those labels are pseudonyms the collector assigns at ingest:
+
+| Situation | Published as |
+| --- | --- |
+| first node to report after a fresh start | `spark-a` |
+| each further new node | `spark-b`, `spark-c`, … `spark-d` onward |
+| node pinned with `SPARK_ALIASES` / `--alias` | the pinned label |
+| `SPARK_NO_OBFUSCATE=1` / `--no-obfuscate` | the real hostname — private dashboards only |
+
+This is on by default because a DGX Spark hostname is derived from its hardware
+address: it pins a panel to a physical machine and survives reboots, which is
+exactly what you do not want in a screenshot, a demo stream or a public link.
+The browser, the SSE stream and the JSON API only ever carry pseudonyms;
+`boot_id` and `session` are dropped for the same reason (they exist only for
+replay detection). Real hostnames are still what agents authenticate with, so
+`SPARK_NODES` keeps working unchanged.
+
+The mapping is the collector's only on-disk state
+(`/var/lib/spark-monitor/aliases.json` under systemd, via `StateDirectory`;
+`SPARK_ALIAS_STATE` elsewhere). It is a plain
+`{"nodes": {"real-host": "spark-a"}}` object with no telemetry and no secrets.
+Consequences worth knowing:
+
+- **Lost state file → letters reassign** in the order nodes next report. Pin the
+  important ones with `SPARK_ALIASES` if a panel must stay tied to one machine.
+- **Labels are not recycled**: a node that has been silent for an hour leaves
+  the dashboard, but its letter stays reserved, so panels do not swap
+  identities mid-session.
+- **Existing panels keep their letter** when a new node joins; it takes the next
+  free one.
+- A node whose real name is itself `spark-b` still works: the manager skips
+  labels that are in use, so two machines can never share a published name.
+
+Check it per change:
+
+```bash
+python3 tools/test_collector.py                                   # 19 checks
+curl -s localhost:8787/api/snapshot | grep -c '"node":"node-1"'   # expect 0
+```
+
 ## Local quick start
 
 ```bash
 cd ~/opencode/spark-monitor
 ./scripts/dev.sh                 # collector + this machine's real agent
-# open http://127.0.0.1:8787/
+# open http://127.0.0.1:8787/ — this machine appears as spark-a
 ```
 
 To view from another machine on the LAN:
@@ -129,15 +179,16 @@ HOST=0.0.0.0 PORT=8787 ./scripts/dev.sh
 # then open http://<this-host-ip>:8787/
 ```
 
+Three synthetic nodes, useful for checking the panel layout and ordering:
+
+```bash
+python3 tools/fake_nodes.py --nodes 3 --token dev-token
+# panels appear as spark-a, spark-b, spark-c, whatever the fake names are
+```
+
 Or keep it on loopback and add an NVIDIA Sync **Custom App** on port 8787
 (`ExecStart`-style script: `exec python3 ~/opencode/spark-monitor/collector/app.py --port 8787 --static-dir ~/opencode/spark-monitor/web`) —
 Sync tunnels it to `localhost:8787` on your laptop with no LAN exposure.
-
-Synthetic cluster for UI work:
-
-```bash
-python3 tools/fake_nodes.py --nodes 4 --token dev-token
-```
 
 ## Deploy
 
@@ -170,7 +221,8 @@ SPARK_PORT=8787
 SPARK_INGEST_TOKEN=<64 hex chars>       # agents must send this
 SPARK_CORS_ORIGIN=https://app.spark.example.com
 SPARK_NODES="node-1 node-2 node-3"                              # real hostnames
-SPARK_ALIASES="node-1=spark-a node-2=spark-b node-3=spark-c"    # what the browser sees
+SPARK_ALIAS_STATE=/var/lib/spark-monitor/aliases.json           # label memory
+#SPARK_ALIASES="node-1=spark-a node-2=spark-b node-3=spark-c"   # optional pins
 ```
 
 Then restart and prove it:
@@ -179,6 +231,14 @@ Then restart and prove it:
 sudo systemctl restart spark-collector
 curl -s localhost:8787/api/health
 ```
+
+Every node is published under a pseudonym — `spark-a`, `spark-b`, `spark-c`, …
+in the order the nodes first report — so the dashboard and its JSON API are safe
+to screenshot, stream or share publicly. The real hostnames stay on the
+collector (still required by `SPARK_NODES`), never leave it, and the mapping is
+kept in `SPARK_ALIAS_STATE` so a restart resumes the same letters instead of
+renumbering the cluster. Details and failure modes: [Node names and
+panels](#node-names-and-panels).
 
 Restrict the port to your LAN, so the only non-loopback reachable service on
 this host is the collector and only from your subnet:
