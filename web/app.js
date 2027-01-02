@@ -32,7 +32,26 @@
     return n;
   }
 
-  var COLOR = { gpu: "#76b900", cpu: "#45b1e8", mem: "#b98bff" };
+  var COLOR = { gpu: "#76b900", cpu: "#45b1e8", mem: "#b98bff", soc: "#f0a33c" };
+  var TEMP_LO = 20;      // hard floor for the temperature axis, °C
+  var TEMP_HI = 100;     // hard ceiling, °C
+
+  // The temperature axis adapts to what the node has actually reported, padded
+  // and snapped to 5 °C, so a 57–72 °C band is legible instead of a flat line
+  // near the bottom of a fixed 20–100 °C scale. Cross-node comparison is served
+  // by the numbers in the legend.
+  function tempBounds(series) {
+    var vals = [];
+    series.forEach(function (s) { vals = vals.concat(s.values || []); });
+    if (!vals.length) return [TEMP_LO, TEMP_HI];
+    var lo = Math.min.apply(null, vals);
+    var hi = Math.max.apply(null, vals);
+    lo = Math.max(TEMP_LO, Math.floor((lo - 4) / 5) * 5);
+    hi = Math.min(TEMP_HI, Math.ceil((hi + 4) / 5) * 5);
+    if (hi - lo < 20) hi = Math.min(TEMP_HI, lo + 20);
+    if (hi - lo < 20) lo = Math.max(TEMP_LO, hi - 20);
+    return [lo, hi];
+  }
 
   function setStatus(kind, text) {
     statusEl.className = "status" + (kind ? " " + kind : "");
@@ -66,10 +85,10 @@
     return mbps.toFixed(mbps < 10 ? 2 : 1) + " Mb/s";
   }
 
-  function drawSpark(canvas, values, color, max) {
+  function drawChart(canvas, series, lo, hi, unit, fill) {
     var dpr = window.devicePixelRatio || 1;
     var w = canvas.clientWidth || 200;
-    var h = canvas.clientHeight || 100;
+    var h = canvas.clientHeight || 112;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
@@ -78,7 +97,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // Reference grid at 0/25/50/75/100 %.
+    // Reference grid at quarter steps between the axis limits.
     ctx.strokeStyle = "rgba(255,255,255,.055)";
     ctx.lineWidth = 1;
     [0, 0.25, 0.5, 0.75, 1].forEach(function (f) {
@@ -92,49 +111,54 @@
     ctx.fillStyle = "rgba(139,152,169,.65)";
     ctx.font = "9px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText("100%", 2, 9);
-    ctx.fillText("0%", 2, h - 2);
+    ctx.fillText(hi + unit, 2, 9);
+    ctx.fillText(lo + unit, 2, h - 2);
     ctx.textAlign = "right";
     ctx.fillText("2 min", w - 2, h - 2);
 
-    if (!values.length) return;
-
-    var pad = 3;
-    var step = w / Math.max(1, values.length - 1);
-    var i;
+    var pad = 4;
+    var span = (hi - lo) || 1;
     var yOf = function (v) {
-      var clamped = Math.max(0, Math.min(1, v / (max || 100)));
+      var clamped = Math.max(0, Math.min(1, (v - lo) / span));
       return h - pad - clamped * (h - 2 * pad - 2);
     };
 
-    ctx.beginPath();
-    for (i = 0; i < values.length; i++) {
-      var px = i * step, py = yOf(values[i]);
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.lineTo(w, h - pad);
-    ctx.lineTo(0, h - pad);
-    ctx.closePath();
-    ctx.fillStyle = color + "1f";
-    ctx.fill();
+    series.forEach(function (s) {
+      var values = s.values || [];
+      if (!values.length) return;
+      var step = w / Math.max(1, values.length - 1);
+      var i, px, py;
 
-    ctx.beginPath();
-    for (i = 0; i < values.length; i++) {
-      var qx = i * step, qy = yOf(values[i]);
-      if (i === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
-    }
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.6;
-    ctx.lineJoin = "round";
-    ctx.stroke();
+      if (fill) {
+        ctx.beginPath();
+        for (i = 0; i < values.length; i++) {
+          px = i * step; py = yOf(values[i]);
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.lineTo(w, h - pad);
+        ctx.lineTo(0, h - pad);
+        ctx.closePath();
+        ctx.fillStyle = s.color + "1f";
+        ctx.fill();
+      }
 
-    // Current value marker so the newest sample is readable at a glance.
-    var lx = (values.length - 1) * step;
-    var ly = yOf(values[values.length - 1]);
-    ctx.beginPath();
-    ctx.arc(lx, ly, 2.6, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
+      ctx.beginPath();
+      for (i = 0; i < values.length; i++) {
+        px = i * step; py = yOf(values[i]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.6;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+
+      // Live-feed marker: the newest sample, so the current value is visible
+      // even when the line is flat.
+      ctx.beginPath();
+      ctx.arc((values.length - 1) * step, yOf(values[values.length - 1]), 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = s.color;
+      ctx.fill();
+    });
   }
 
   function makeCard(name) {
@@ -149,12 +173,17 @@
       '<div class="panel-body">' +
         '<div class="sec gpu-sec">' +
           '<div class="sec-head"><span>GPU</span><span class="gpu-sub">–</span></div>' +
-          '<div class="gpu-row"><div class="gpu-stat"><b>–</b></div>' +
-          '<canvas class="spark" height="112"></canvas></div>' +
-          '<div class="kv">' +
-            '<span>temp <b class="temp">–</b></span>' +
-            '<span>power <b class="power">–</b></span>' +
-            '<span>soc <b class="soc">–</b></span>' +
+          '<div class="gpu-stats">' +
+            '<div class="stat"><b class="gpu-util">–</b><span>util</span></div>' +
+            '<div class="stat"><b class="power">–</b><span>power</span></div>' +
+          '</div>' +
+          '<div class="chart-head"><span>temperature · °c</span></div>' +
+          '<canvas class="spark" height="112"></canvas>' +
+          '<div class="temp-legend">' +
+            '<div class="trow"><i class="sw sw-gpu"></i><span class="t-name">GPU</span>' +
+              '<b class="t-now gpu-t">–</b><span class="t-mm gpu-mm">–</span></div>' +
+            '<div class="trow"><i class="sw sw-soc"></i><span class="t-name">SoC</span>' +
+              '<b class="t-now soc-t">–</b><span class="t-mm soc-mm">–</span></div>' +
           '</div>' +
         '</div>' +
         '<div class="sec cpu-sec">' +
@@ -181,12 +210,14 @@
       el: el,
       name: el.querySelector("h2"),
       age: el.querySelector(".age"),
-      gpuBig: el.querySelector(".gpu-stat b"),
+      gpuUtil: el.querySelector(".gpu-util"),
       gpuSub: el.querySelector(".gpu-sub"),
       gpuSpark: el.querySelector(".gpu-sec canvas"),
-      temp: el.querySelector(".temp"),
       power: el.querySelector(".power"),
-      soc: el.querySelector(".soc"),
+      gpuT: el.querySelector(".gpu-t"),
+      gpuMM: el.querySelector(".gpu-mm"),
+      socT: el.querySelector(".soc-t"),
+      socMM: el.querySelector(".soc-mm"),
       cpuSub: el.querySelector(".cpu-sub"),
       cpuBar: el.querySelector(".cpu-bar"),
       cpuSpark: el.querySelector(".cpu-sec canvas"),
@@ -197,7 +228,7 @@
       diskBar: el.querySelector(".disk-bar"),
       netSum: el.querySelector(".net-sum"),
       netRows: el.querySelector(".net-rows"),
-      hist: { gpu: [], cpu: [] },
+      hist: { gpu: [], cpu: [], gpuT: [], socT: [] },
       coreEls: []
     };
     refs.name.textContent = name;
@@ -260,22 +291,30 @@
     refs.age.textContent = node.stale ? "stale " + Math.round(node.age_s) + "s" : "live";
 
     if (node.gpu) {
-      refs.gpuBig.textContent = fmtPct(node.gpu.util);
+      refs.gpuUtil.textContent = fmtPct(node.gpu.util);
       var gpuBits = [];
       if (node.gpu.pstate) gpuBits.push(node.gpu.pstate);
       if (node.gpu.sm_mhz) gpuBits.push(Math.round(node.gpu.sm_mhz) + " MHz");
       refs.gpuSub.textContent = gpuBits.length ? gpuBits.join(" · ") : "–";
-      refs.temp.textContent = fmtNum(node.gpu.temp_c, 0, " °C");
       refs.power.textContent = fmtNum(node.gpu.power_w, 0, " W");
       pushHist(refs.hist.gpu, node.gpu.util);
+      pushHist(refs.hist.gpuT, node.gpu.temp_c);
     } else {
-      refs.gpuBig.textContent = "n/a";
+      refs.gpuUtil.textContent = "n/a";
       refs.gpuSub.textContent = "no GPU";
-      refs.temp.textContent = "–";
       refs.power.textContent = "–";
     }
 
-    refs.soc.textContent = node.temp_c ? node.temp_c.toFixed(0) + " °C" : "–";
+    // Temperatures: live value plus the all-time min/max the collector has
+    // seen for this node since it started.
+    pushHist(refs.hist.socT, node.temp_c);
+    var temps = node.temps || {};
+    refs.gpuT.textContent = fmtTemp(node.gpu && node.gpu.temp_c);
+    refs.socT.textContent = fmtTemp(node.temp_c);
+    refs.gpuMM.textContent = fmtRange(temps.gpu);
+    refs.socMM.textContent = fmtRange(temps.soc);
+    refs.gpuMM.title = refs.socMM.title =
+      "all-time minimum and maximum since the collector started";
 
     if (node.cpu) {
       pushHist(refs.hist.cpu, node.cpu.total);
@@ -311,8 +350,27 @@
     }
 
     updateNet(refs, node);
-    drawSpark(refs.gpuSpark, refs.hist.gpu, COLOR.gpu, 100);
-    drawSpark(refs.cpuSpark, refs.hist.cpu, COLOR.cpu, 100);
+    redrawTemps(refs);
+    drawChart(refs.cpuSpark, [{ values: refs.hist.cpu, color: COLOR.cpu }],
+              0, 100, "%", true);
+  }
+
+  function redrawTemps(refs) {
+    var series = [
+      { values: refs.hist.gpuT, color: COLOR.gpu },
+      { values: refs.hist.socT, color: COLOR.soc }
+    ];
+    var bounds = tempBounds(series);
+    drawChart(refs.gpuSpark, series, bounds[0], bounds[1], "°", false);
+  }
+
+  function fmtTemp(v) {
+    return v === null || v === undefined ? "–" : Math.round(v) + " °C";
+  }
+
+  function fmtRange(t) {
+    if (!t || t.min === undefined || t.max === undefined) return "–";
+    return Math.round(t.min) + "–" + Math.round(t.max) + " °C";
   }
 
   function nodeId(node) {
@@ -371,6 +429,8 @@
         if (node.history) {
           refs.hist.gpu = (node.history.gpu || []).slice(-MAX_POINTS);
           refs.hist.cpu = (node.history.cpu || []).slice(-MAX_POINTS);
+          refs.hist.gpuT = (node.history.gpu_temp || []).slice(-MAX_POINTS);
+          refs.hist.socT = (node.history.soc_temp || []).slice(-MAX_POINTS);
         }
       }
       updateCard(refs, node);
@@ -446,8 +506,9 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
       cards.forEach(function (refs) {
-        drawSpark(refs.gpuSpark, refs.hist.gpu, COLOR.gpu, 100);
-        drawSpark(refs.cpuSpark, refs.hist.cpu, COLOR.cpu, 100);
+        redrawTemps(refs);
+        drawChart(refs.cpuSpark, [{ values: refs.hist.cpu, color: COLOR.cpu }],
+                  0, 100, "%", true);
       });
     }, 120);
   });

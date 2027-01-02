@@ -256,5 +256,66 @@ class TestDisk(unittest.TestCase):
         self.assertEqual(item["used_pct"], 100.0)
 
 
+class TestTemperatures(unittest.TestCase):
+    """All-time GPU and SoC extrema, plus the series the chart plots."""
+
+    def setUp(self):
+        # min_interval=0: these tests push samples back to back.
+        self.store = app.Store(naming=app.Naming(), min_interval=0)
+
+    def send(self, gpu_c=None, soc_c=None, seq=0, session="s1"):
+        body = sample("host-a", seq=seq, session=session)
+        body["gpu"]["util"] = 50.0
+        if gpu_c is not None:
+            body["gpu"]["temp_c"] = gpu_c
+        if soc_c is not None:
+            body["temp_c"] = soc_c
+        self.assertEqual(self.store.ingest(body)[0], 200)
+
+    def node(self, history=False):
+        return self.store.snapshot(history=history)["nodes"][0]
+
+    def test_min_and_max_track_every_sample(self):
+        for seq, (g, s) in enumerate([(60, 55), (45, 70), (80, 50)]):
+            self.send(g, s, seq=seq)
+        temps = self.node()["temps"]
+        self.assertEqual(temps["gpu"], {"min": 45.0, "max": 80.0})
+        self.assertEqual(temps["soc"], {"min": 50.0, "max": 70.0})
+
+    def test_extrema_are_not_reset_by_a_new_agent_session(self):
+        self.send(70, 60, seq=0)
+        # Reboot: new session, seq back to 0, cooler readings.
+        self.send(40, 45, seq=0, session="s2")
+        temps = self.node()["temps"]
+        self.assertEqual(temps["gpu"], {"min": 40.0, "max": 70.0})
+        self.assertEqual(temps["soc"], {"min": 45.0, "max": 60.0})
+
+    def test_missing_readings_do_not_reset_or_zero_the_extrema(self):
+        self.send(65, 58, seq=0)
+        self.send(None, 60, seq=1)          # GPU sensor silent this tick
+        temps = self.node()["temps"]
+        self.assertEqual(temps["gpu"], {"min": 65.0, "max": 65.0})
+        self.assertEqual(temps["soc"], {"min": 58.0, "max": 60.0})
+
+    def test_node_without_temperature_reports_no_temps_block(self):
+        self.store.ingest(sample("host-a"))
+        self.assertNotIn("temps", self.node())
+
+    def test_history_carries_both_series_for_the_chart(self):
+        self.send(60, 55, seq=0)
+        self.send(66, 57, seq=1)
+        hist = self.node(history=True)["history"]
+        self.assertEqual(hist["gpu_temp"], [60.0, 66.0])
+        self.assertEqual(hist["soc_temp"], [55.0, 57.0])
+
+    def test_history_series_tolerate_missing_samples(self):
+        self.send(60, 55, seq=0)
+        self.send(None, None, seq=1)
+        self.send(62, 56, seq=2)
+        hist = self.node(history=True)["history"]
+        self.assertEqual(hist["gpu_temp"], [60.0, 62.0])
+        self.assertEqual(hist["soc_temp"], [55.0, 56.0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

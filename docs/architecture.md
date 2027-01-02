@@ -77,7 +77,9 @@ LAN port it is readable without a token; it exposes nothing but an uptime.
    pseudonym (`spark-a`, `spark-b`, …) and drops `boot_id`/`session`. The
    real-name → pseudonym map is the collector's only file on disk; telemetry
    itself stays in RAM.
-4. The sample lands in that node's ring buffer (300 samples, in RAM only).
+4. The sample lands in that node's ring buffer (300 samples, in RAM only) and
+   updates the node's all-time GPU/SoC temperature extrema, which the panels
+   print next to the 2-minute temperature chart.
 5. Every second the collector fans the merged snapshot out to every open SSE
    stream; each browser renders it.
 

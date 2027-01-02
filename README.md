@@ -355,6 +355,15 @@ allowlist or `SPARK_INGEST_TOKEN` does not match the agents.
   `used / (used + available)` — so the panel and `df` agree instead of the
   reserve showing up as ~200 GB of phantom usage. The section tooltip shows the
   space actually writable by the agent's user.
+- **Temperatures** are graphed, not just counted: each panel plots GPU and SoC
+  °C over the last 2 minutes on an axis that adapts to what that node actually
+  reports, with a live marker on the newest sample. The legend under the chart
+  shows the current reading and the all-time `min–max` the collector has seen
+  for that node. Extrema live in memory alongside the ring buffer, so they
+  reset when the collector restarts — same rule as history, and the reason no
+  telemetry ever reaches disk. GPU utilisation moved out of the chart into the
+  panel's stat row, so the wide green number is usage and the chart is purely
+  thermal.
 - **Stale nodes** stay on the dashboard with an amber border after 4 missed
   samples, mirroring Sync's "Telemetry Unavailable" behaviour. History gaps are
   never interpolated.

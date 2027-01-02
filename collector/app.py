@@ -304,13 +304,26 @@ def parse_sample(payload):
 
 
 class NodeState:
-    __slots__ = ("samples", "last_rx", "last_seq", "session_key")
+    __slots__ = ("samples", "last_rx", "last_seq", "session_key",
+                 "gpu_min", "gpu_max", "soc_min", "soc_max")
 
     def __init__(self, history):
         self.samples = deque(maxlen=history)
         self.last_rx = 0.0
         self.last_seq = -1
         self.session_key = ""
+        # All-time extrema since this collector first saw the node. Kept for the
+        # process lifetime only: temperatures are telemetry and never go to disk.
+        self.gpu_min = self.gpu_max = None
+        self.soc_min = self.soc_max = None
+
+    def track_temps(self, gpu_c, soc_c):
+        if gpu_c is not None:
+            self.gpu_min = gpu_c if self.gpu_min is None else min(self.gpu_min, gpu_c)
+            self.gpu_max = gpu_c if self.gpu_max is None else max(self.gpu_max, gpu_c)
+        if soc_c is not None:
+            self.soc_min = soc_c if self.soc_min is None else min(self.soc_min, soc_c)
+            self.soc_max = soc_c if self.soc_max is None else max(self.soc_max, soc_c)
 
 
 class Store:
@@ -389,6 +402,8 @@ class Store:
             sample["node"] = self.naming.publish(node)
             sample.pop("boot_id", None)
             sample.pop("session", None)
+            st.track_temps((sample.get("gpu") or {}).get("temp_c"),
+                           sample.get("temp_c"))
             st.samples.append(sample)
 
         return 200, {"ok": True}
@@ -411,12 +426,24 @@ class Store:
                     continue
                 item["age_s"] = age
                 item["stale"] = age > self.stale_after
+                temps = {}
+                if st.gpu_min is not None:
+                    temps["gpu"] = {"min": round(st.gpu_min, 1),
+                                    "max": round(st.gpu_max, 1)}
+                if st.soc_min is not None:
+                    temps["soc"] = {"min": round(st.soc_min, 1),
+                                    "max": round(st.soc_max, 1)}
+                if temps:
+                    item["temps"] = temps
                 if history:
                     tail = list(st.samples)[-120:]
                     item["history"] = {
                         "gpu": [s["gpu"]["util"] for s in tail if "gpu" in s],
                         "cpu": [s["cpu"]["total"] for s in tail if "cpu" in s],
                         "mem": [s["mem"]["used_pct"] for s in tail if "mem" in s],
+                        "gpu_temp": [s["gpu"]["temp_c"] for s in tail
+                                     if "temp_c" in s.get("gpu", {})],
+                        "soc_temp": [s["temp_c"] for s in tail if "temp_c" in s],
                     }
                 out.append(item)
 
